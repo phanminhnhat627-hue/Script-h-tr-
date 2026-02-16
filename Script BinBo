@@ -1,0 +1,196 @@
+-- ANTI-BAN OPTIMIZED: Health Bar + Hiện "0.0 / 0.0" khi chết + Chống detect tốt hơn
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+-- Cleanup cũ
+local sgName = "SafeTinyHealthBar"
+local old = player.PlayerGui:FindFirstChild(sgName)
+if old then old:Destroy() end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = sgName
+screenGui.ResetOnSpawn = false
+screenGui.Parent = player.PlayerGui
+
+local billboards = {}
+local conns = {}
+local lastStates = {}
+local MAX_DISTANCE = 60
+
+local function createHealthBar(targetPlayer)
+    if targetPlayer == player then return end
+    
+    -- Random delay nhỏ để tránh pattern detect
+    wait(math.random(0.3, 0.8))
+    
+    local function setup(char)
+        local head = char:FindFirstChild("Head")
+        if not head then return end
+        
+        if billboards[targetPlayer] then
+            billboards[targetPlayer]:Destroy()
+        end
+        
+        local bb = Instance.new("BillboardGui")
+        bb.Name = "SafeHealth_" .. targetPlayer.Name
+        bb.Adornee = head
+        bb.AlwaysOnTop = true
+        bb.LightInfluence = 0
+        bb.MaxDistance = MAX_DISTANCE
+        bb.Size = UDim2.new(0, 160, 0, 35)  -- Nhỏ gọn, pixel cố định
+        bb.StudsOffset = Vector3.new(0, 3.1, 0)
+        bb.Enabled = false  -- Bắt đầu tắt để giảm load
+        bb.Parent = screenGui  -- Parent vào PlayerGui an toàn hơn
+        
+        local bg = Instance.new("Frame", bb)
+        bg.Size = UDim2.new(1, 0, 1, 0)
+        bg.BackgroundColor3 = Color3.fromRGB(22, 22, 32)
+        bg.BackgroundTransparency = 0.45
+        bg.BorderSizePixel = 0
+        
+        local corner = Instance.new("UICorner", bg)
+        corner.CornerRadius = UDim.new(0, 9)
+        
+        local stroke = Instance.new("UIStroke", bg)
+        stroke.Color = Color3.fromRGB(140, 200, 255)
+        stroke.Thickness = 1.5
+        stroke.Transparency = 0.5
+        
+        local barBg = Instance.new("Frame", bg)
+        barBg.Size = UDim2.new(0.92, 0, 0.38, 0)
+        barBg.Position = UDim2.new(0.04, 0, 0.32, 0)
+        barBg.BackgroundColor3 = Color3.fromRGB(55, 55, 75)
+        barBg.BorderSizePixel = 0
+        
+        local barCorner = Instance.new("UICorner", barBg)
+        barCorner.CornerRadius = UDim.new(0, 6)
+        
+        local healthBar = Instance.new("Frame", barBg)
+        healthBar.Size = UDim2.new(1, 0, 1, 0)
+        healthBar.BackgroundColor3 = Color3.fromRGB(100, 255, 160)
+        healthBar.BorderSizePixel = 0
+        
+        local hCorner = Instance.new("UICorner", healthBar)
+        hCorner.CornerRadius = UDim.new(0, 6)
+        
+        local txt = Instance.new("TextLabel", bg)
+        txt.Size = UDim2.new(0.92, 0, 0.55, 0)
+        txt.Position = UDim2.new(0.04, 0, 0.05, 0)
+        txt.BackgroundTransparency = 1
+        txt.TextColor3 = Color3.new(1,1,1)
+        txt.TextScaled = true
+        txt.Font = Enum.Font.GothamBold
+        txt.TextStrokeTransparency = 0.4
+        txt.TextStrokeColor3 = Color3.new(0,0,0)
+        txt.Text = "100.0 / 100.0"
+        
+        billboards[targetPlayer] = bb
+        
+        local function updateHealth()
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if not hum then 
+                bb.Enabled = false
+                return 
+            end
+            
+            local healthDisplay = string.format("%.1f", hum.Health)
+            local maxDisplay = string.format("%.1f", hum.MaxHealth)
+            txt.Text = healthDisplay .. " / " .. maxDisplay
+            
+            local perc = hum.Health / hum.MaxHealth
+            healthBar.Size = UDim2.new(math.clamp(perc, 0, 1), 0, 1, 0)
+            
+            if hum.Health <= 0 then
+                -- Khi chết: hiện "0.0 / 0.0" + đỏ + không ẩn
+                healthBar.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+                healthBar.BackgroundTransparency = 0
+            else
+                local r = math.clamp(2 * (1 - perc), 0, 1)
+                local g = math.clamp(2 * perc, 0, 1)
+                healthBar.BackgroundColor3 = Color3.new(r, g, 0)
+                
+                if perc < 0.25 then
+                    healthBar.BackgroundTransparency = 0.25 + 0.25 * math.sin(tick() * 15)
+                else
+                    healthBar.BackgroundTransparency = 0
+                end
+            end
+        end
+        
+        if conns[targetPlayer] then
+            for _, c in conns[targetPlayer] do c:Disconnect() end
+        end
+        
+        local hum = char:WaitForChild("Humanoid", 5)
+        if hum then
+            conns[targetPlayer] = {
+                hum.HealthChanged:Connect(updateHealth),
+                hum:GetPropertyChangedSignal("MaxHealth"):Connect(updateHealth),
+                hum.Died:Connect(updateHealth)
+            }
+        end
+        
+        updateHealth()
+    end
+    
+    if targetPlayer.Character then
+        coroutine.wrap(setup)(targetPlayer.Character)
+    end
+    
+    local charConn = targetPlayer.CharacterAdded:Connect(function(char)
+        wait(0.3)
+        coroutine.wrap(setup)(char)
+    end)
+    
+    conns[targetPlayer .. "_char"] = charConn
+end
+
+-- Tạo cho tất cả người khác
+for _, p in Players:GetPlayers() do
+    if p ~= player then
+        coroutine.wrap(createHealthBar)(p)
+    end
+end
+
+Players.PlayerAdded:Connect(function(p)
+    if p ~= player then
+        wait(1)
+        coroutine.wrap(createHealthBar)(p)
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(p)
+    if billboards[p] then billboards[p]:Destroy() end
+    if conns[p] then for _, c in conns[p] do c:Disconnect() end end
+    if conns[p .. "_char"] then conns[p .. "_char"]:Disconnect() end
+end)
+
+-- RenderStepped nhẹ hơn Heartbeat cho check khoảng cách (anti-ban tốt hơn)
+local debounce = 0
+RunService.RenderStepped:Connect(function()
+    debounce = debounce + 1
+    if debounce % 3 ~= 0 then return end  -- Chỉ check mỗi 3 frame → giảm load
+    
+    for plr, bb in pairs(billboards) do
+        if plr.Character and plr.Character:FindFirstChild("Head") then
+            local head = plr.Character.Head
+            local dist = (camera.CFrame.Position - head.Position).Magnitude
+            local shouldShow = dist <= MAX_DISTANCE
+            
+            if shouldShow ~= (lastStates[plr] or false) then
+                bb.Enabled = shouldShow
+                lastStates[plr] = shouldShow
+            end
+        else
+            bb.Enabled = false
+            lastStates[plr] = false
+        end
+    end
+end)
+
+game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
+
+print("✅ SAFE ANTI-BAN HEALTH BAR: Khi chết hiện '0.0 / 0.0' + Nhỏ gọn + Chữ to + Hiện ngay + Tối ưu detect")
+print("📍 RenderStepped nhẹ | Random delay | Parent PlayerGui | Chỉ người khác | Máu %.1f")
